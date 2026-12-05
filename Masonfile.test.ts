@@ -253,7 +253,7 @@ describe('this repository', () => {
     }
   })
 
-  it('builds react-native-monero with Xcode 26, which its iOS target needs', () => {
+  it('builds react-native-monero and zcash-native with Xcode 26, which their iOS targets need', () => {
     const pkg = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
     if (pkg.name === 'react-native-monero') {
       assert.equal(PACK.tools.xcode, '>=26 <27')
@@ -263,6 +263,9 @@ describe('this repository', () => {
           'export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"'
         )
       )
+    } else if (pkg.name === 'zcash-native') {
+      // A libzcash.a built with Xcode 27 fails the app's iOS link.
+      assert.equal(PACK.tools.xcode, '>=26 <27')
     } else if (PACK.native) {
       assert.equal(PACK.tools.xcode, '>=26')
     } else {

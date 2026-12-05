@@ -70,7 +70,9 @@ export const PACK: PackConfig = {
     node: '22',
     java: '17',
     rust: '1.97.1',
-    xcode: '>=26',
+    // Xcode 27's toolchain builds a libzcash.a that the app's iOS link
+    // refuses (an address outside any section), so stay on 26.
+    xcode: '>=26 <27',
     android: ['ndk;27.1.12297006'],
     androidLicenses: 'accept'
   },
