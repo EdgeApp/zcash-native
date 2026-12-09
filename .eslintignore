@@ -6,3 +6,5 @@
 /prebuilds/
 /node.js
 /node.d.ts
+# Typed by @mason/types, which is not on npm:
+/Masonfile.*
