@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: Move to the NU8 zingolib draft (zingolabs/zingolib#3322, distractedm1nd/zingolib@5b31052) with the zcash_protocol/zcash_primitives NU8 backport (zcashlabs/librustzcash@261a256). Testnet NU8 (block 4,726,000) is built in; the mainnet height is learned from the server at send time. Transactions in the new v7 format are skipped during sync until a v7 parser ships, so v7 payments are not yet credited.
+
 ## 0.1.1 (2026-11-04)
 
 - fixed: Include the Android, iOS and Node native libraries in the published package

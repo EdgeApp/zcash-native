@@ -26,7 +26,7 @@ napi = { version = "2.16", default-features = false, features = [
 napi-derive = { version = "2.16", optional = true }
 nonempty = "0.11"
 once_cell = "1"
-pepper-sync = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341" }
+pepper-sync = { git = "https://github.com/distractedm1nd/zingolib", rev = "5b310521fe98bc0080abe6043b3e9504727e6d7e" }
 # The Sapling parameter download. The webpki roots and the absent provider
 # follow zingolib: `ensure_default_crypto_provider` installs aws-lc-rs.
 reqwest = { version = "0.12.15", default-features = false, features = [
@@ -47,10 +47,10 @@ zcash_keys = { version = "=0.17.0", features = [
     "orchard",
 ] }
 zcash_protocol = "=0.11.0"
-zingolib = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341", default-features = false, features = [
+zingolib = { git = "https://github.com/distractedm1nd/zingolib", rev = "5b310521fe98bc0080abe6043b3e9504727e6d7e", default-features = false, features = [
     "runtime-sapling-params",
 ] }
-zingo-status = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341" }
+zl-common = { git = "https://github.com/distractedm1nd/zingolib", rev = "5b310521fe98bc0080abe6043b3e9504727e6d7e" }
 zip32 = "0.3"
 
 [build-dependencies]
@@ -73,3 +73,11 @@ codegen-units = 1
 strip = true
 # Deliberately not `panic = "abort"`: both backends turn a Rust panic into a
 # host-side error, and aborting would take the app down instead.
+
+# NU8 (branch ID 0x42e13092) backport of zcash_protocol 0.11.0 and
+# zcash_primitives 0.31.0, as zingolib's NU8 branch requires. Cargo honours
+# [patch] only in the root manifest, so it has to be repeated here. Drop it
+# once zcash_protocol 0.11.1 / zcash_primitives 0.31.1 are on crates.io.
+[patch.crates-io]
+zcash_protocol = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "261a2564098728cd9fa3466ad5cb310e5c9c4f33" }
+zcash_primitives = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "261a2564098728cd9fa3466ad5cb310e5c9c4f33" }

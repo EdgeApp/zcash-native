@@ -18,7 +18,7 @@ use zcash_protocol::consensus::NetworkType;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::TxId;
-use zingo_status::confirmation_status::ConfirmationStatus;
+use zl_common::status::ConfirmationStatus;
 use zingolib::config::{ChainType, ClientConfig, WalletConfig, construct_indexer_uri};
 use zingolib::data::proposal::{total_fee, ProportionalFeeProposal};
 use zingolib::wallet::migration::ImmediateMigrationPlan;
