@@ -15,13 +15,39 @@ import {
   ProposeTransferOpts,
   ShieldFundsInfo,
   SpendFailure,
+  SpendSuccess,
   SynchronizerCallbacks
 } from './types'
 export * from './types'
 
 const { RNZcash } = NativeModules
 
-type Callback = (...args: any[]) => any
+function parseJsonObject(value: string): unknown {
+  try {
+    return JSON.parse(value)
+  } catch {
+    return { errorMessage: value }
+  }
+}
+
+/**
+ * JSON with each object's keys in sorted order. The native bridge does not
+ * keep key order stable between calls, so equal payloads can serialize
+ * differently under plain JSON.stringify.
+ */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) => {
+    if (inner == null || typeof inner !== 'object' || Array.isArray(inner)) {
+      return inner
+    }
+    const record = inner as Record<string, unknown>
+    const sorted: Record<string, unknown> = {}
+    for (const key of Object.keys(record).sort((a, b) => a.localeCompare(b))) {
+      sorted[key] = record[key]
+    }
+    return sorted
+  })
+}
 
 export const Tools = {
   deriveViewingKey: async (
@@ -42,13 +68,6 @@ export const Tools = {
     const result = await RNZcash.isValidAddress(address, network)
     return result
   },
-  /**
-   * The NU6.3 (Ironwood) activation height for the network, or null when the
-   * network has none. Stateless — safe to call before any synchronizer
-   * exists; the app gates migration UI on the chain reaching this height.
-   * Answers on both platforms: these are consensus constants (ZIP 258), which
-   * neither SDK exposes.
-   */
   getIronwoodActivationHeight: async (
     network: Network = 'mainnet'
   ): Promise<number | null> => {
@@ -62,6 +81,11 @@ export class Synchronizer {
   subscriptions: EventSubscription[]
   alias: string
   network: Network
+  private timer?: ReturnType<typeof setTimeout>
+  private callbacks?: SynchronizerCallbacks
+  private lastStatus?: string
+  private lastBalancesJson?: string
+  private lastTransactionsJson?: string
 
   constructor(alias: string, network: Network) {
     this.eventEmitter = new NativeEventEmitter(RNZcash)
@@ -102,15 +126,11 @@ export class Synchronizer {
     await RNZcash.rescan(this.alias)
   }
 
-  /**
-   * Proposes the Orchard-only sweep to the wallet's own address. Execute the
-   * returned proposal through the ordinary createTransfer path.
-   */
   async proposeOrchardToIronwoodMigration(): Promise<
     ImmediateMigrationProposal
   > {
     const result = await RNZcash.proposeOrchardToIronwoodMigration(this.alias)
-    return result
+    return parseJsonObject(result) as ImmediateMigrationProposal
   }
 
   async proposeTransfer(opts: ProposeTransferOpts): Promise<ProposalSuccess> {
@@ -120,7 +140,7 @@ export class Synchronizer {
       opts.toAddress,
       opts.memo
     )
-    return result
+    return parseJsonObject(result) as ProposalSuccess
   }
 
   async proposeFulfillingPaymentURI(
@@ -130,17 +150,28 @@ export class Synchronizer {
       this.alias,
       paymentUri
     )
-    return result
+    return parseJsonObject(result) as ProposalSuccess
   }
 
   async createTransfer(
     opts: CreateTransferOpts
-  ): Promise<string | SpendFailure> {
-    const result = await RNZcash.createTransfer(
-      this.alias,
-      opts.proposalBase64,
-      opts.mnemonicSeed
-    )
+  ): Promise<SpendSuccess | SpendFailure> {
+    try {
+      const result = await RNZcash.createTransfer(
+        this.alias,
+        opts.proposalBase64,
+        opts.mnemonicSeed
+      )
+      return parseJsonObject(result) as SpendSuccess
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error)
+      return { errorMessage }
+    }
+  }
+
+  async broadcastTransfer(txid: string): Promise<string> {
+    const result = await RNZcash.broadcastTransfer(this.alias, txid)
     return result
   }
 
@@ -154,8 +185,6 @@ export class Synchronizer {
     return result
   }
 
-  // Events
-
   subscribe({
     onBalanceChanged,
     onStatusChanged,
@@ -163,76 +192,125 @@ export class Synchronizer {
     onUpdate,
     onError
   }: SynchronizerCallbacks): void {
-    this.setListener('BalanceEvent', event => {
-      // Both platforms emit these, but an older native build paired with a
-      // newer JS bundle would not; default them so the shape is consistent:
-      event.ironwoodAvailableZatoshi = event.ironwoodAvailableZatoshi ?? '0'
-      event.ironwoodTotalZatoshi = event.ironwoodTotalZatoshi ?? '0'
-
-      const {
-        transparentAvailableZatoshi,
-        transparentTotalZatoshi,
-        saplingAvailableZatoshi,
-        saplingTotalZatoshi,
-        orchardAvailableZatoshi,
-        orchardTotalZatoshi,
-        ironwoodAvailableZatoshi,
-        ironwoodTotalZatoshi
-      } = event
-
-      // The deprecated sums mean "the whole wallet": ironwood must be
-      // included so funds don't vanish from them mid-migration.
-      event.availableZatoshi = add(
-        add(
-          add(transparentAvailableZatoshi, saplingAvailableZatoshi),
-          orchardAvailableZatoshi
-        ),
-        ironwoodAvailableZatoshi
-      )
-      event.totalZatoshi = add(
-        add(
-          add(transparentTotalZatoshi, saplingTotalZatoshi),
-          orchardTotalZatoshi
-        ),
-        ironwoodTotalZatoshi
-      )
-      onBalanceChanged(event)
-    })
-    this.setListener('StatusEvent', onStatusChanged)
-    this.setListener('TransactionEvent', onTransactionsChanged)
-    this.setListener('UpdateEvent', onUpdate)
-    this.setListener('ErrorEvent', onError)
-
-    // Native drops events until a listener exists, and its transaction stream
-    // only carries what is newly found or newly mined. A transaction that
-    // settled while nothing was listening - mined while the app was closed, or
-    // during a failed sync - would otherwise never be reported again and would
-    // stay pending forever. Ask for the current set now that the listeners
-    // above are attached; this ordering is what makes the delivery reliable.
-    RNZcash.emitExistingTransactions(this.alias).catch((error: unknown) => {
-      onError({
-        alias: this.alias,
-        level: 'error',
-        message: `emitExistingTransactions failed: ${String(error)}`
-      })
-    })
-  }
-
-  private setListener<T>(
-    eventName: string,
-    callback: Callback = (t: any) => null
-  ): void {
-    this.subscriptions.push(
-      this.eventEmitter.addListener(eventName, arg =>
-        arg.alias === this.alias ? callback(arg) : null
-      )
-    )
+    this.callbacks = {
+      onBalanceChanged,
+      onStatusChanged,
+      onTransactionsChanged,
+      onUpdate,
+      onError
+    }
+    this.pumpAndReschedule()
   }
 
   unsubscribe(): void {
+    if (this.timer != null) {
+      clearTimeout(this.timer)
+      this.timer = undefined
+    }
+    this.callbacks = undefined
+    this.lastStatus = undefined
+    this.lastBalancesJson = undefined
+    this.lastTransactionsJson = undefined
     this.subscriptions.forEach(subscription => {
       subscription.remove()
     })
+    this.subscriptions = []
+  }
+
+  /**
+   * Polls once, then schedules the next poll, sooner while syncing. A failed
+   * poll is reported and retried on the slower cadence.
+   */
+  private pumpAndReschedule(): void {
+    this.pump().then(
+      status => {
+        this.scheduleNextPump(status === 'SYNCING')
+      },
+      (error: unknown) => {
+        this.callbacks?.onError({
+          alias: this.alias,
+          level: 'error',
+          message: `event pump failed: ${String(error)}`
+        })
+        this.scheduleNextPump(false)
+      }
+    )
+  }
+
+  private scheduleNextPump(syncing: boolean): void {
+    if (this.callbacks == null) return
+    this.timer = setTimeout(
+      () => {
+        this.pumpAndReschedule()
+      },
+      syncing ? 500 : 2000
+    )
+  }
+
+  /**
+   * Delivers one poll to the callbacks. Balances and transactions go out
+   * only when they differ from the last delivery, since each crosses the
+   * bridge in full.
+   */
+  private async pump(): Promise<string | undefined> {
+    if (this.callbacks == null) return
+    const snap = await RNZcash.poll(this.alias)
+    if (this.callbacks == null) return
+    const {
+      onBalanceChanged,
+      onStatusChanged,
+      onTransactionsChanged,
+      onUpdate
+    } = this.callbacks
+
+    const balancesJson = stableJson(snap.balances)
+    if (balancesJson !== this.lastBalancesJson) {
+      this.lastBalancesJson = balancesJson
+      onBalanceChanged({
+        ...snap.balances,
+        availableZatoshi: add(
+          add(
+            add(
+              snap.balances.transparentAvailableZatoshi,
+              snap.balances.saplingAvailableZatoshi
+            ),
+            snap.balances.orchardAvailableZatoshi
+          ),
+          snap.balances.ironwoodAvailableZatoshi
+        ),
+        totalZatoshi: add(
+          add(
+            add(
+              snap.balances.transparentTotalZatoshi,
+              snap.balances.saplingTotalZatoshi
+            ),
+            snap.balances.orchardTotalZatoshi
+          ),
+          snap.balances.ironwoodTotalZatoshi
+        )
+      })
+    }
+
+    if (snap.status !== this.lastStatus) {
+      this.lastStatus = snap.status
+      onStatusChanged({
+        alias: this.alias,
+        name: snap.status as 'STOPPED' | 'DISCONNECTED' | 'SYNCING' | 'SYNCED'
+      })
+    }
+
+    const transactionsJson = stableJson(snap.transactions)
+    if (transactionsJson !== this.lastTransactionsJson) {
+      this.lastTransactionsJson = transactionsJson
+      onTransactionsChanged({ transactions: snap.transactions })
+    }
+
+    onUpdate({
+      alias: this.alias,
+      scanProgress: snap.scanProgress,
+      networkBlockHeight: snap.networkBlockHeight
+    })
+    return snap.status
   }
 }
 
