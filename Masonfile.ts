@@ -1,7 +1,13 @@
-import type { NodeSelector, Setup, Stage, Tools } from '@mason/types'
-import { createHash, createHmac } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import type {
+  Duration,
+  NodeSelector,
+  Setup,
+  Stage,
+  Tools
+} from '@edge.app/mason-types'
+import { createHash, createHmac } from 'crypto'
+import { mkdir, readdir, readFile, rename, writeFile } from 'fs/promises'
+import { join } from 'path'
 
 // Packs this library for Edge's end-to-end runner. A run requested with
 // `pack: true` checks out the requested commit, pins the deeper modules the
@@ -48,7 +54,7 @@ interface PackConfig {
   /** Logs the module's own build writes (globs); their tails are printed when the pack fails. */
   failureLogs?: string[]
   /** The build stage's limit. */
-  timeout: string
+  timeout: Duration
 }
 
 /**
@@ -424,7 +430,7 @@ export function integrity(data: Uint8Array): string {
 // ---- the stages -----------------------------------------------------------
 
 /** What the build stage hands the upload stage. */
-export interface PackBuild {
+export type PackBuild = {
   name: string
   version: string
   commit: string
@@ -566,7 +572,7 @@ export async function packBuild(ctx: Stage): Promise<PackBuild> {
 }
 
 /** The pack record: what consumers pin. */
-export interface PackJson {
+export type PackJson = {
   url: string
   sha512: string
   version: string
