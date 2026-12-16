@@ -54,7 +54,10 @@ async function main(): Promise<void> {
       '--language',
       'kotlin',
       '--out-dir',
-      androidJava
+      androidJava,
+      // UniFFI runs ktlint over the output when it is on PATH, and the
+      // reformatted text no longer matches the renames below.
+      '--no-format'
     ],
     rustDir
   )

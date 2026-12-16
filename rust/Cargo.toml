@@ -26,7 +26,7 @@ napi = { version = "2.16", default-features = false, features = [
 napi-derive = { version = "2.16", optional = true }
 nonempty = "0.11"
 once_cell = "1"
-pepper-sync = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341" }
+pepper-sync = { git = "https://github.com/zingolabs/zingolib", rev = "4377f0de79e210dab61c532894064c2753cb5672" }
 # The Sapling parameter download. The webpki roots and the absent provider
 # follow zingolib: `ensure_default_crypto_provider` installs aws-lc-rs.
 reqwest = { version = "0.12.15", default-features = false, features = [
@@ -36,21 +36,21 @@ tempfile = "3"
 thiserror = { version = "2", optional = true }
 tokio = { version = "1", features = ["fs", "rt-multi-thread", "sync"] }
 uniffi = { version = "0.29", optional = true, features = ["cli"] }
-zcash_address = "=0.14.0"
+zcash_address = "=0.15.0-pre.1"
 zcash_client_backend = { version = "=0.25.0", default-features = false, features = [
     "orchard",
     "transparent-inputs",
 ] }
-zcash_keys = { version = "=0.17.0", features = [
+zcash_keys = { version = "=0.18.0-pre.1", features = [
     "transparent-inputs",
     "sapling",
     "orchard",
 ] }
-zcash_protocol = "=0.11.0"
-zingolib = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341", default-features = false, features = [
+zcash_protocol = "=0.12.0"
+zingolib = { git = "https://github.com/zingolabs/zingolib", rev = "4377f0de79e210dab61c532894064c2753cb5672", default-features = false, features = [
     "runtime-sapling-params",
 ] }
-zingo-status = { git = "https://github.com/EdgeApp/zingolib", rev = "c8ceeb921c10d95da46d32c475730ac7537e8341" }
+zl-common = { git = "https://github.com/zingolabs/zingolib", rev = "4377f0de79e210dab61c532894064c2753cb5672" }
 zip32 = "0.3"
 
 [build-dependencies]
@@ -73,3 +73,22 @@ codegen-units = 1
 strip = true
 # Deliberately not `panic = "abort"`: both backends turn a Rust panic into a
 # host-side error, and aborting would take the app down instead.
+
+
+# zingolib takes the NU8 librustzcash crates (the commit tagged
+# zcash_protocol-0.12.0) from git until they are all on crates.io. Cargo
+# honours [patch] only in the root manifest, so zingolib's table is repeated
+# here; keep it in step with the pinned zingolib revision.
+[patch.crates-io]
+equihash = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }
+zip321 = { git = "https://github.com/zcash/librustzcash", rev = "12940db28d0b19e073d45f3e6cd3c1ea97b9ad55" }

@@ -18,7 +18,7 @@ use zcash_protocol::consensus::NetworkType;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::TxId;
-use zingo_status::confirmation_status::ConfirmationStatus;
+use zl_common::status::ConfirmationStatus;
 use zingolib::config::{ChainType, ClientConfig, WalletConfig, construct_indexer_uri};
 use zingolib::data::proposal::{total_fee, ProportionalFeeProposal};
 use zingolib::wallet::migration::ImmediateMigrationPlan;
@@ -570,14 +570,14 @@ fn sent_to_address(tx: &TransactionSummary) -> Option<String> {
     });
     external_note
         .or_else(|| {
-            tx.outgoing_transparent_coins
+            tx.outgoing_transparent_outputs
                 .iter()
-                .find(|coin| {
-                    !tx.transparent_coins
+                .find(|output| {
+                    !tx.transparent_outputs
                         .iter()
-                        .any(|own| own.output_index == coin.output_index)
+                        .any(|own| own.output_index == output.output_index)
                 })
-                .map(|coin| coin.recipient.clone())
+                .map(|output| output.recipient.clone())
         })
         .or_else(|| {
             shielded
@@ -679,16 +679,19 @@ fn describe_error(err: &(dyn std::error::Error + 'static)) -> String {
 }
 
 fn map_propose_send_error(err: ProposeSendError) -> String {
-    match err {
-        ProposeSendError::Proposal(ZcbError::InsufficientFunds {
-            available,
-            required,
-        }) => format!(
-            "Error while sending funds: Insufficient balance (have {}, need {} including fee)",
-            available.into_u64(),
-            required.into_u64()
-        ),
-        other => other.to_string(),
+    match &err {
+        ProposeSendError::Proposal(inner) => match inner.as_ref() {
+            ZcbError::InsufficientFunds {
+                available,
+                required,
+            } => format!(
+                "Error while sending funds: Insufficient balance (have {}, need {} including fee)",
+                available.into_u64(),
+                required.into_u64()
+            ),
+            _ => err.to_string(),
+        },
+        _ => err.to_string(),
     }
 }
 
@@ -940,4 +943,119 @@ pub async fn propose_fulfilling_payment_uri(
 
 pub async fn emit_existing_transactions(_alias: String) -> WalletResult<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zcash_protocol::consensus::BlockHeight;
+    use zingolib::wallet::output::SpendStatus;
+    use zingolib::wallet::summary::data::{
+        BasicNoteSummary, OutgoingTransparentOutputSummary, Scope,
+    };
+    use zl_common::keys::KeyId;
+
+    const UNIFIED: &str = "u1recipient";
+    const SAPLING: &str = "zs1recipient";
+    const TRANSPARENT: &str = "t1recipient";
+    const OWN: &str = "u1own";
+
+    fn sent() -> TransactionSummary {
+        TransactionSummary {
+            txid: TxId::from_bytes([0; 32]),
+            datetime: 0,
+            status: ConfirmationStatus::Confirmed(BlockHeight::from_u32(1)),
+            blockheight: BlockHeight::from_u32(1),
+            kind: TransactionKind::Sent(SendType::Send),
+            value: 0,
+            fee: None,
+            zec_price: None,
+            pools_sent_from: vec![],
+            ironwood_notes: vec![],
+            orchard_notes: vec![],
+            sapling_notes: vec![],
+            transparent_outputs: vec![],
+            outgoing_ironwood_notes: vec![],
+            outgoing_orchard_notes: vec![],
+            outgoing_sapling_notes: vec![],
+            outgoing_transparent_outputs: vec![],
+            op_return_data: vec![],
+        }
+    }
+
+    fn outgoing(output_index: u32, recipient: &str, unified: Option<&str>) -> OutgoingNoteSummary {
+        OutgoingNoteSummary {
+            value: 1,
+            memo: None,
+            recipient: recipient.to_string(),
+            recipient_unified_address: unified.map(str::to_string),
+            output_index,
+            account_id: AccountId::ZERO,
+            scope: Scope::External,
+        }
+    }
+
+    fn owned(output_index: u32) -> BasicNoteSummary {
+        BasicNoteSummary::from_parts(
+            1,
+            SpendStatus::Unspent,
+            output_index,
+            None,
+            KeyId {
+                account_id: AccountId::ZERO,
+                scope: zip32::Scope::Internal,
+            },
+        )
+    }
+
+    #[test]
+    fn insufficient_funds_reports_both_amounts() {
+        let err = ProposeSendError::Proposal(Box::new(ZcbError::InsufficientFunds {
+            available: Zatoshis::const_from_u64(10_000),
+            required: Zatoshis::const_from_u64(25_000),
+        }));
+        assert_eq!(
+            map_propose_send_error(err),
+            "Error while sending funds: Insufficient balance (have 10000, need 25000 including fee)"
+        );
+    }
+
+    #[test]
+    fn sent_to_address_skips_change_and_prefers_the_unified_address() {
+        let mut tx = sent();
+        tx.outgoing_orchard_notes = vec![
+            outgoing(0, OWN, Some(OWN)),
+            outgoing(1, "recipient-receiver", Some(UNIFIED)),
+        ];
+        tx.orchard_notes = vec![owned(0)];
+        assert_eq!(sent_to_address(&tx).as_deref(), Some(UNIFIED));
+    }
+
+    #[test]
+    fn sent_to_address_falls_back_to_the_receiver_without_a_unified_address() {
+        let mut tx = sent();
+        tx.outgoing_sapling_notes = vec![outgoing(0, SAPLING, None)];
+        assert_eq!(sent_to_address(&tx).as_deref(), Some(SAPLING));
+    }
+
+    #[test]
+    fn sent_to_address_reports_a_transparent_recipient_after_shielded_change() {
+        let mut tx = sent();
+        tx.outgoing_orchard_notes = vec![outgoing(0, OWN, Some(OWN))];
+        tx.orchard_notes = vec![owned(0)];
+        tx.outgoing_transparent_outputs = vec![OutgoingTransparentOutputSummary {
+            value: 1,
+            recipient: TRANSPARENT.to_string(),
+            output_index: 1,
+        }];
+        assert_eq!(sent_to_address(&tx).as_deref(), Some(TRANSPARENT));
+    }
+
+    #[test]
+    fn sent_to_address_reports_the_own_address_for_a_send_to_self() {
+        let mut tx = sent();
+        tx.outgoing_orchard_notes = vec![outgoing(0, OWN, Some(OWN))];
+        tx.orchard_notes = vec![owned(0)];
+        assert_eq!(sent_to_address(&tx).as_deref(), Some(OWN));
+    }
 }
