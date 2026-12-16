@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 (2026-12-16)
+
 - changed: Move to zingolib dev (zingolabs/zingolib@4377f0d) on the NU8 librustzcash crates (zcash/librustzcash@12940db, tagged zcash_protocol-0.12.0). NU8 is built in for both networks: block 4,726,000 on testnet and 3,685,000 on mainnet. v7 transactions are parsed.
 - changed: Send fees follow the indexer's standard fee, clamped to the ZIP 317 range (zingolabs/zingolib#3154)
 - changed: Sync downloads every transaction in each wallet transaction's block (zingolabs/zingolib#3300)
