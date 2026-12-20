@@ -63,7 +63,7 @@
     "fix-kotlin": "ktlint --format 'android/src/**/*.kt'",
     "fix-swift": "swift-format format -i ios/RNZcash.swift ios/EdgeZcashClient.swift",
     "lint": "eslint .",
-    "precommit": "lint-staged && npm run prepare",
+    "precommit": "lint-staged && npm run prepare && npm run types.masonfile",
     "prepare": "husky install && rimraf lib && rollup -c && tsc",
     "prepublishOnly": "npm run build-native-ios && npm run build-native-android && npm run build-native-host",
     "smoke-node": "node -r sucrase/register ./scripts/smoke-node.ts",
