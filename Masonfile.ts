@@ -55,6 +55,11 @@ interface PackConfig {
   failureLogs?: string[]
   /** The build stage's limit. */
   timeout: Duration
+  /**
+   * How long the build stage may print nothing before Mason stops it. A
+   * native build is quiet while it compiles. Default 30m.
+   */
+  activityTimeout?: Duration
 }
 
 /**
@@ -86,7 +91,8 @@ export const PACK: PackConfig = {
     android: ['ndk;27.1.12297006'],
     androidLicenses: 'accept'
   },
-  timeout: '4h'
+  timeout: '4h',
+  activityTimeout: '2h'
 }
 
 /**
@@ -116,9 +122,10 @@ export function setup(m: Setup): void {
     'build',
     {
       triggers: [{ request: true }],
-      // Above the longest build stage (4h) plus the upload, so a stage's own
-      // limit is the one that applies.
-      timeout: '5h',
+      // Mason starts this clock when the run is requested, queueing included,
+      // so it leaves room for a busy builder on top of the longest build
+      // stage (4h) and the upload.
+      timeout: '12h',
       params: {
         pack: {
           type: 'boolean',
@@ -145,7 +152,7 @@ export function setup(m: Setup): void {
           on: PACK.native ? MAC : LINUX,
           tools: PACK.tools,
           timeout: PACK.timeout,
-          activityTimeout: '30m',
+          activityTimeout: PACK.activityTimeout ?? '30m',
           run: packBuild
         })
         w.stage('upload', {
@@ -154,6 +161,9 @@ export function setup(m: Setup): void {
           secrets: ['DEV_SPACE'],
           timeout: '30m',
           activityTimeout: '10m',
+          // Safe to repeat: a name already in the Space is reused, never
+          // replaced.
+          retry: { attempts: 3, on: ['failed'] },
           run: packUpload
         })
       } else {
@@ -473,21 +483,28 @@ export function withPath(
 }
 
 /**
- * Checks that each command the build needs is on PATH, so a Mac missing one
- * fails at once, naming it, rather than deep inside a native build. Mason
- * installs Homebrew packages from the stage's tools.brew; this installs
- * nothing.
+ * Checks that each command the build needs is on PATH, so a Mac missing any
+ * fails at once, naming every one missing, rather than deep inside a native
+ * build. Mason installs Homebrew packages from the stage's tools.brew; this
+ * installs nothing.
  */
 export async function ensureCommands(
   ctx: Stage,
   env: Record<string, string>,
   commands: string[] = PACK.commands ?? []
 ): Promise<void> {
+  const missing: string[] = []
   for (const cmd of commands) {
     const opts = { env, allowFailure: true, quiet: true }
     if ((await ctx.sh(withPath(`command -v ${cmd}`), opts)).code !== 0) {
-      throw new Error(`the build needs ${cmd}, which is not on PATH`)
+      missing.push(cmd)
     }
+  }
+  if (missing.length > 0) {
+    const verb = missing.length === 1 ? 'is' : 'are'
+    throw new Error(
+      `the build needs ${missing.join(', ')}, which ${verb} not on PATH`
+    )
   }
 }
 
@@ -504,6 +521,26 @@ export async function printFailureLogs(
       `for f in ${glob}; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true`,
       { allowFailure: true }
     )
+  }
+}
+
+/**
+ * Fails unless the tarball holds package.json's main, so a pack whose build
+ * never ran (prepare skipped, say) is never uploaded.
+ */
+export async function checkPackedMain(
+  ctx: Stage,
+  pkg: Record<string, any>,
+  tarball: string
+): Promise<void> {
+  if (typeof pkg.main !== 'string' || pkg.main === '') return
+  const main = pkg.main.replace(/^\.\//, '')
+  const result = await ctx.sh(`tar -tzf ${tarball} 'package/${main}'`, {
+    allowFailure: true,
+    quiet: true
+  })
+  if (result.code !== 0) {
+    throw new Error(`the tarball has no ${main}, package.json's main`)
   }
 }
 
@@ -543,7 +580,10 @@ export async function packBuild(ctx: Stage): Promise<PackBuild> {
   await mkdir(out, { recursive: true })
   await ctx.log.section('pack', async () => {
     try {
-      await ctx.sh(withPath(`npm pack --pack-destination ${OUT}`), { env })
+      await ctx.sh(
+        withPath(`npm pack --ignore-scripts=false --pack-destination ${OUT}`),
+        { env }
+      )
     } catch (error) {
       await printFailureLogs(ctx)
       throw error
@@ -553,6 +593,7 @@ export async function packBuild(ctx: Stage): Promise<PackBuild> {
   if (packed.length !== 1) {
     throw new Error(`npm pack left ${packed.length} tarballs in ${OUT}`)
   }
+  await checkPackedMain(ctx, pkg, `${OUT}/${packed[0]}`)
   const name = tarballName(pkg.name, pkg.version, ctx.run.commit, pins)
   await rename(join(out, packed[0]), join(out, name))
   const result: PackBuild = {
@@ -615,7 +656,11 @@ export async function packUpload(
     // Never overwrite a name: record what is already served under it.
     ctx.log.info(`${build.name} is already in the Space; not uploading`)
     const got = await http(url)
-    if (got.status !== 200) throw new Error(`GET ${url} answered ${got.status}`)
+    if (got.status !== 200) {
+      throw new Error(
+        `GET ${url} answered ${got.status}${await spaceErrorCode(got)}`
+      )
+    }
     sha512 = integrity(new Uint8Array(await got.arrayBuffer()))
   } else if (head.status === 404) {
     const headers = signedRequest(key, 'PUT', build.name, data, new Date())
@@ -625,7 +670,11 @@ export async function packUpload(
       body: data
     })
     if (put.status !== 200) {
-      throw new Error(`upload of ${build.name} answered ${put.status}`)
+      throw new Error(
+        `upload of ${build.name} answered ${put.status}${await spaceErrorCode(
+          put
+        )}`
+      )
     }
     uploaded = true
     ctx.log.info(`uploaded ${url}`)
@@ -665,6 +714,24 @@ export async function runTests(ctx: Stage): Promise<void> {
 }
 
 // ---- the Space ------------------------------------------------------------
+
+/**
+ * The S3 error code a refusal's XML body names (` (AccessDenied)`), or
+ * nothing. Only the <Code> element is kept: a signature error's body also
+ * carries the access key id.
+ */
+export async function spaceErrorCode(response: {
+  text?: () => Promise<string>
+}): Promise<string> {
+  let body = ''
+  try {
+    body = response.text == null ? '' : await response.text()
+  } catch {
+    return ''
+  }
+  const code = /<Code>([A-Za-z0-9.]{1,64})<\/Code>/.exec(body)?.[1]
+  return code == null ? '' : ` (${code})`
+}
 
 export interface SpaceKey {
   accessKeyId: string
