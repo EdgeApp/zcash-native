@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.1 (2026-12-26)
+
+- added: Mason workflow that packs a commit of this package, so the app can be tested with it before a release. The published library behaves the same.
+
 ## 0.2.0 (2026-12-16)
 
 - changed: Move to zingolib dev (zingolabs/zingolib@4377f0d) on the NU8 librustzcash crates (zcash/librustzcash@12940db, tagged zcash_protocol-0.12.0). NU8 is built in for both networks: block 4,726,000 on testnet and 3,685,000 on mainnet. v7 transactions are parsed.
